@@ -1,4 +1,10 @@
 /*
+   REFERENCES
+
+     - https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/peripherals/rmt.html
+
+   OVERVIEW
+
    In order to control a WS2812B addressable LED strip, we use the ESP32's
    built-in RMT API which uses hardware to clock out the timing pulses for
    pixel data. In general, an ESP32 (classic) has,
@@ -51,6 +57,44 @@
      rmt_disable(tx_chan) ;
      rmt_del_encoder(bytes_encoder) ;
      rmt_del_channel(tx_chan) ;
+
+   IMPLEMENTATION
+
+   In order to control a WS2812B LED strip, the user starts the "ft_ws2812b()"
+   thread, specifying the GPIO pin and the number of LEDs on the strip.
+
+     ft_ws2812b:<c>,<gpio_pin>,<LEDs>
+
+   Next, the following interactive command can be used to manage the LEDs.
+   Each call results in the "ft_ws2812b()" thread aborting its current work
+   and adopting the new work.
+
+     ws2812b <gpio_pin> <loops> [pattern_source]
+
+   the "gpio_pin" is used to identify the "ft_ws2812b()" thread managing this
+   RMT instance. "loops" determines the number of times "pattern_source" is
+   played. If "loops" is "0", the "ft_ws2812b()" thread immediately returns
+   to an idle state (the "pattern_source" argument is ignored). If "loops" is
+   set to "-1", then "pattern_source" is repeated infinitely.
+
+   The "pattern_source" file contains lines describing the RGB values for the
+   LED strip, and also delay timings (in millisecs) between transmissions.
+   Thus it has the following format,
+
+     <rrggbb>[,<rrggbb>...]
+     delay_ms <msecs>
+     ...
+
+   The following example shows an LED strip with 3 LEDs. A single pixel, moves
+   while cycling red/green/blue in 500ms intervals.
+
+     ff0000,000000,000000
+     delay_ms 500
+     000000,00ff00,000000
+     delay_ms 500
+     000000,000000,0000ff
+     delay_ms 500
+
 
 */
 
