@@ -1,0 +1,58 @@
+/*
+   In order to control a WS2812B addressable LED strip, we use the ESP32's
+   built-in RMT API which uses hardware to clock out the timing pulses for
+   pixel data. In general, an ESP32 (classic) has,
+     - 512 RMT hardware symbols
+     - thus, 10x LEDs = 240 symbols
+     - thus, 21x LEDs = 504 symbols
+   
+   (Side note) It is possible to control more LEDs by having the RMT driver to
+   use interrupts to refill the hardware memory as transmission progresses.
+
+   Recall that a WS2812B LED strip expects 24-bits per LED. All bits for all
+   LEDs are transmitted as a continuous stream of bits. After the bits for the
+   last LED have been sent, the data line must be held LOW for 50usecs. In the
+   datasheet, each bit is transmitted in 1.25 usecs, thus
+
+     logic 0 = high for 0.4 usec, low for 0.85 usec
+     logic 1 = high for 0.8 usec, low for 0.45 usec
+
+   When using the RMT API, Working backwards, we transmit a complete line of
+   data to all LEDs using,
+
+     rmt_transmit(tx_chan, bytes_encoder, payload, size, transmit_config) ;
+
+   The arguments above are,
+
+     - "tx_chan", a "rmt_channel_handle_t" (an opaque pointer)
+       - initialized by "rmt_new_tx_channel()", which takes in
+       - "rmt_tx_channel_config_t" structure which defines our main properties
+
+     - "bytes_encoder", a "rmt_encoder_handle_t" (an opaque pointer)
+       - initialized by "rmt_new_bytes_encoder()", which takes in
+       - "rmt_bytes_encoder_config_t" structure which defines 0-bit and 1-bit
+
+     - "payload", unsigned char array of RGB for all LEDs (ie, num * 3)
+     - "size", number of bytes in "payload"
+     - "transmit_config", pointer to "rmt_transmit_config_t"
+
+   Thus, the workflow is,
+
+     rmt_new_tx_channel(&tx_config, &tx_chan) ;
+     rmt_new_bytes_encoder(&encoder_config, &bytes_encoder) ;
+     rmt_enable(tx_chan) ;
+     while (main_loop)
+     {
+       ...
+       rmt_transmit(tx_chan, bytes_encoder, led_data, size, &transmit_config) ;
+       rmt_tx_wait_all_done(tx_chan, -1) ;
+       delay(1) ; // 1 millisec for a reset, actual minimum is 50usec
+     }
+     rmt_disable(tx_chan) ;
+     rmt_del_encoder(bytes_encoder) ;
+     rmt_del_channel(tx_chan) ;
+
+*/
+
+
+
