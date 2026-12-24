@@ -74,11 +74,11 @@
    Each call results in the "ft_ws2812b()" thread aborting its current work
    and adopting the new work.
 
-     ws2812b <gpio_pin> <loops> [pattern_source]
+     ws2812b <thread_name> <loops> [pattern_source]
 
-   the "gpio_pin" is used to identify the "ft_ws2812b()" thread managing this
-   RMT instance. "loops" determines the number of times "pattern_source" is
-   played. If "loops" is "0", the "ft_ws2812b()" thread immediately returns
+   the "thread_name" is used to identify the "ft_ws2812b()" thread managing
+   this RMT instance. "loops" determines the number of times "pattern_source"
+   is played. If "loops" is "0", the "ft_ws2812b()" thread immediately returns
    to an idle state (the "pattern_source" argument is ignored). If "loops" is
    set to "-1", then "pattern_source" is repeated infinitely.
 
@@ -103,6 +103,7 @@
 
 #define WS_IDLE_WAIT_MSEC       250             // main loop idle time
 #define WS_MEM_SYMBOLS          4 * 24          // 4x 24-bit pixels
+#define WS_PIXEL_PAYLOAD        3 * 256         // LED pixel payload buffer
 #define WS_RESOLUTION_HZ        10000000        // 10MHz, 10 cycles = 1 usec
 
 /*
@@ -113,13 +114,25 @@
 struct td_led_strip {
   int led_pin ;                         // GPIO pin connected to LED strip
   int num_leds ;                        // total LEDs on the strip
+
+  // the following are set by "f_ws2812b()"
+
+  int loops ;                           // number of time to loop "pattern"
+  char pattern[DEF_MAX_FILENAME_LEN] ;  // pattern source filename
   unsigned char new_config ;            // 0=normal, 1=new config arrived
+
+  // all the structures used by the RMT APIs
+
   esp_err_t err ;                       // generic return value
   rmt_tx_channel_config_t tx_cfg ;      // input to rmt_new_tx_channel()
   rmt_channel_handle_t tx_chan ;        // output from rmt_new_tx_channel()
   rmt_bytes_encoder_config_t en_cfg ;   // input to rmt_new_bytes_encoder()
   rmt_encoder_handle_t en_bytes ;       // output from rmt_new_bytes_encoder()
   rmt_transmit_config_t transmit_cfg ;  // used by rmt_transmit()
+
+  // This holds the whole RGB buffer and determines max LEDs on a strip
+
+  unsigned char payload[WS_PIXEL_PAYLOAD] ;
 } ;
 typedef struct td_led_strip S_td_led_strip ;
 
@@ -133,15 +146,16 @@ typedef struct td_led_strip S_td_led_strip ;
 
 void f_ws2812b_cmd(int idx)
 {
-  char *tokens[4], *pattern_source=NULL ;
-  int gpio, loops ;
+  char *tokens[4], *thread_name=NULL, *pattern_source=NULL ;
+  int found=0, slot, loops ;
   int count = f_parse(G_runtime->worker[idx].cmd, tokens, 4) ;
+  S_td_led_strip *td=NULL ;
 
   if (count < 3)
   {
     strncpy(G_runtime->worker[idx].result_msg,
-            "ws2812b <gpio_pin> <loops> [pattern_source]\r\n"
-            "  gpio_pin       - pin to the WS2812B's Din\r\n"
+            "ws2812b <thread_name> <loops> [pattern_source]\r\n"
+            "  thread_name    - the ft_ws2812b user thread name\r\n"
             "  loops          - pattern loops, -1=infinite 0=stop\r\n"
             "  pattern_source - file containing pattern pixel data\r\n",
             BUF_LEN_WORKER_RESULT) ;
@@ -149,14 +163,35 @@ void f_ws2812b_cmd(int idx)
     return ;
   }
 
-  gpio = atoi(tokens[1]) ;
+  thread_name = tokens[1] ;
   loops = atoi(tokens[2]) ;
   if (count == 4)
     pattern_source = tokens[3] ;
 
+  // now scan through G_runtime->utask[] and look for the correct instance.
 
+  for (slot=0 ; slot < DEF_MAX_USER_THREADS ; slot++)
+    if ((G_runtime->utask[slot].state == UTHREAD_RUNNING) &&
+        (strcmp(G_runtime->utask[slot].name, thread_name) == 0))
+    {
+      found = 1 ;
+      td = (S_td_led_strip*) G_runtime->utask[slot].malloc_buf ;
+      if (pattern_source != NULL)
+        strcpy(td->pattern, pattern_source) ;
+      td->loops = loops ;
+      td->new_config = 1 ;
 
+      G_runtime->worker[idx].result_code = 200 ;
+      snprintf(G_runtime->worker[idx].result_msg, BUF_LEN_WORKER_RESULT,
+               "Updated '%s' using GPIO%d.\r\n", thread_name, td->led_pin) ;
+    }
 
+  if (found == 0)
+  {
+    G_runtime->worker[idx].result_code = 400 ;
+    snprintf(G_runtime->worker[idx].result_msg, BUF_LEN_WORKER_RESULT,
+             "No ft_ws2812b thread named '%s'.\r\n", thread_name) ;
+  }
 }
 
 /* ------------------------------------------------------------------------- */
@@ -233,6 +268,8 @@ void ft_ws2812b(S_UserThread *self)
     self->state = UTHREAD_STOPPED ;
     return ;
   }
+
+  // this is the byte encoder config which sets pulse timings for the WS2812B.
 
   td->en_cfg.bit0.level0 = 1 ;
   td->en_cfg.bit0.duration0 = 3 ;       // ie, 0.3 usec
