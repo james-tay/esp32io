@@ -107,15 +107,41 @@
 struct td_led_strip {
   int led_pin ;                         // GPIO pin connected to LED strip
   int num_leds ;                        // total LEDs on the strip
+  unsigned char new_config ;            // 0=normal, 1=new config arrived
   esp_err_t err ;                       // generic return value
   rmt_tx_channel_config_t tx_cfg ;      // input to rmt_new_tx_channel()
   rmt_channel_handle_t tx_chan ;        // output from rmt_new_tx_channel()
   rmt_bytes_encoder_config_t en_cfg ;   // input to rmt_new_bytes_encoder()
   rmt_encoder_handle_t en_bytes ;       // output from rmt_new_bytes_encoder()
+  rmt_transmit_config_t transmit_cfg ;  // used by rmt_transmit()
 } ;
 typedef struct td_led_strip S_td_led_strip ;
 
 /* ------------------------------------------------------------------------- */
+
+/*
+   This function is called from ft_ws2812b(). If we have no work to do, we
+   return immediately. If we have work to do, this function will transmit data
+   for 1x row of LEDs, update state and then return. The following illustrates
+   what we do,
+
+   - check the "new_config" flag, if "1", this means a user has given us a new
+     pattern file and the number of loops to run through. Update our internal
+     state if needed, set the flag back to "0".
+   - if've been assigned work, check if we've reached our pattern loop limit.
+     If we still have work to do,
+     - Check where in the pattern file we were last at, read 1x line of pixel
+       data.
+     - Parse the line of pixel data (text) into RGB values, save it into
+       the WS2812B's GRB format, and call "rmt_transmit()"
+*/
+
+void f_ws2812b_cycle(struct td_led_strip *td)
+{
+
+
+
+}
 
 /*
    This function is called from "f_user_thread_lifecycle()". Our job is to
@@ -179,9 +205,23 @@ void ft_ws2812b(S_UserThread *self)
   {
     strncpy(self->status, "rmt_new_bytes_encoder() failed",
             BUF_LEN_UTHREAD_STATUS) ;
+    rmt_del_channel(td->tx_chan) ;
     self->state = UTHREAD_STOPPED ;
     return ;
   }
+
+  td->err = rmt_enable(td->tx_chan) ;
+  if (td->err != ESP_OK)
+  {
+    strncpy(self->status, "rmt_enable() failed", BUF_LEN_UTHREAD_STATUS) ;
+    rmt_del_encoder(td->en_bytes) ;
+    rmt_del_channel(td->tx_chan) ;
+    self->state = UTHREAD_STOPPED ;
+    return ;
+  }
+
+  td->transmit_cfg.loop_count = 0 ;
+  td->transmit_cfg.flags.eot_level = 0 ;
 
   // main loop ... until we're told to wrap up
 
@@ -190,14 +230,13 @@ void ft_ws2812b(S_UserThread *self)
   self->state = UTHREAD_RUNNING ;
   while (self->state == UTHREAD_RUNNING)
   {
-
-
+    f_ws2812b_cycle(td) ;
     delay(WS_IDLE_WAIT_MSEC) ;
   }
 
   // release RMT resources
 
-
+  rmt_disable(td->tx_chan) ;
   rmt_del_encoder(td->en_bytes) ;
   rmt_del_channel(td->tx_chan) ;
   self->state = UTHREAD_STOPPED ;
