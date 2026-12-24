@@ -96,7 +96,22 @@
      delay_ms 500
 */
 
-#define WS_IDLE_WAIT_MSEC 250   // main loop idle time
+#define WS_IDLE_WAIT_MSEC 250           // main loop idle time
+#define WS_RESOLUTION_HZ  10000000      // ie, 10MHz
+
+/*
+   This structure holds everything a ft_ws2812b() thread instance needs. It
+   is intended to be referenced by the thread's "self->malloc_buf".
+*/
+
+struct td_led_strip {
+  int led_pin ;                         // GPIO pin connected to LED strip
+  int num_leds ;                        // total LEDs on the strip
+  esp_err_t err ;                       // generic return value
+  rmt_tx_channel_config_t tx_cfg ;      // input to rmt_new_tx_channel()
+  rmt_channel_handle_t tx_chan ;        // output from rmt_new_tx_channel()
+} ;
+typedef struct td_led_strip S_td_led_strip ;
 
 /* ------------------------------------------------------------------------- */
 
@@ -118,17 +133,41 @@ void ft_ws2812b(S_UserThread *self)
     return ;
   }
 
-  int led_pin = atoi(self->in_args[0]) ;
-  int num_leds = atoi(self->in_args[1]) ;
+  // allocate thread data structures, free()'ed in f_task_stop().
+
+  self->malloc_buf = malloc(sizeof(S_td_led_strip)) ;
+  if (self->malloc_buf == NULL)
+  {
+    strncpy(self->status, "malloc failed", BUF_LEN_UTHREAD_STATUS) ;
+    self->state = UTHREAD_STOPPED ;
+    return ;
+  }
+  memset(self->malloc_buf, 0, sizeof(S_td_led_strip)) ;
+  S_td_led_strip *td = (S_td_led_strip*) self->malloc_buf ;
+  td->led_pin = atoi(self->in_args[0]) ;
+  td->num_leds = atoi(self->in_args[1]) ;
 
   // allocate RMT resources
 
-
+  td->tx_cfg.clk_src = RMT_CLK_SRC_DEFAULT ;
+  td->tx_cfg.gpio_num = (gpio_num_t) td->led_pin ;
+  td->tx_cfg.resolution_hz = WS_RESOLUTION_HZ ;
+  td->tx_cfg.mem_block_symbols = td->num_leds * 24 ;
+  td->tx_cfg.trans_queue_depth = 1 ;
+  td->tx_cfg.flags.invert_out = false ;
+  td->err = rmt_new_tx_channel(&td->tx_cfg, &td->tx_chan) ;
+  if (td->err != ESP_OK)
+  {
+    strncpy(self->status, "rmt_new_tx_channel() failed",
+            BUF_LEN_UTHREAD_STATUS) ;
+    self->state = UTHREAD_STOPPED ;
+    return ;
+  }
 
   // main loop ... until we're told to wrap up
 
   snprintf(self->status, BUF_LEN_UTHREAD_STATUS, "%d LEDs on GPIO:%d",
-           num_leds, led_pin) ;
+           td->num_leds, td->led_pin) ;
   self->state = UTHREAD_RUNNING ;
   while (self->state == UTHREAD_RUNNING)
   {
@@ -141,5 +180,6 @@ void ft_ws2812b(S_UserThread *self)
 
 
 
-
+  rmt_del_channel(td->tx_chan) ;
+  self->state = UTHREAD_STOPPED ;
 }

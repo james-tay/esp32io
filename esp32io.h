@@ -21,6 +21,7 @@
 #include "esp_netif_sntp.h"
 #include "esp32-hal-cpu.h"
 #include "driver/uart.h"
+#include "driver/rmt_tx.h"
 
 // general defines
 
