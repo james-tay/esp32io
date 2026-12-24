@@ -97,7 +97,7 @@
 */
 
 #define WS_IDLE_WAIT_MSEC 250           // main loop idle time
-#define WS_RESOLUTION_HZ  10000000      // ie, 10MHz
+#define WS_RESOLUTION_HZ  10000000      // ie, 10MHz, 10 cycles = 1 usec
 
 /*
    This structure holds everything a ft_ws2812b() thread instance needs. It
@@ -110,6 +110,8 @@ struct td_led_strip {
   esp_err_t err ;                       // generic return value
   rmt_tx_channel_config_t tx_cfg ;      // input to rmt_new_tx_channel()
   rmt_channel_handle_t tx_chan ;        // output from rmt_new_tx_channel()
+  rmt_bytes_encoder_config_t en_cfg ;   // input to rmt_new_bytes_encoder()
+  rmt_encoder_handle_t en_bytes ;       // output from rmt_new_bytes_encoder()
 } ;
 typedef struct td_led_strip S_td_led_strip ;
 
@@ -164,6 +166,23 @@ void ft_ws2812b(S_UserThread *self)
     return ;
   }
 
+  td->en_cfg.bit0.level0 = 1 ;
+  td->en_cfg.bit0.duration0 = 3 ;       // ie, 0.3 usec
+  td->en_cfg.bit0.level1 = 0 ;
+  td->en_cfg.bit0.duration1 = 9 ;       // ie, 0.9 usec
+  td->en_cfg.bit1.level0 = 1 ;
+  td->en_cfg.bit1.duration0 = 9 ;       // ie, 0.9 usec
+  td->en_cfg.bit1.level1 = 0 ;
+  td->en_cfg.bit1.duration1 = 3 ;       // ie, 0.3 usec
+  td->err = rmt_new_bytes_encoder(&td->en_cfg, &td->en_bytes) ;
+  if (td->err != ESP_OK)
+  {
+    strncpy(self->status, "rmt_new_bytes_encoder() failed",
+            BUF_LEN_UTHREAD_STATUS) ;
+    self->state = UTHREAD_STOPPED ;
+    return ;
+  }
+
   // main loop ... until we're told to wrap up
 
   snprintf(self->status, BUF_LEN_UTHREAD_STATUS, "%d LEDs on GPIO:%d",
@@ -179,7 +198,7 @@ void ft_ws2812b(S_UserThread *self)
   // release RMT resources
 
 
-
+  rmt_del_encoder(td->en_bytes) ;
   rmt_del_channel(td->tx_chan) ;
   self->state = UTHREAD_STOPPED ;
 }
