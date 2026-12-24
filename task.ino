@@ -123,7 +123,8 @@ void f_task_help(int idx)
           "ft_sensors:<c>,<intervalSecs>,<filename>[,0|1=retry]\r\n"
           "ft_serial:<c>,<tcpPort>,<baud>,<rxPin>,<txPin>,<pollMs>\r\n"
           "ft_utasks:<c>,<filename>\r\n"
-          "ft_wd:<c>,<startupSecs>,<intervalSecs>,<noActivitySecs>\r\n",
+          "ft_wd:<c>,<startupSecs>,<intervalSecs>,<noActivitySecs>\r\n"
+          "ft_ws2812b:<c>,<gpio_pin>,<LEDs>\r\n",
           BUF_LEN_WORKER_RESULT) ;
   G_runtime->worker[idx].result_code = 400 ;
 }
@@ -246,6 +247,9 @@ int f_set_ft_addr(int slot, char *ft_name)
   else
   if (strcmp(ft_name, "ft_wd") == 0)
     G_runtime->utask[slot].ft_addr = ft_wd ;
+  else
+  if (strcmp(ft_name, "ft_ws2812b") == 0)
+    G_runtime->utask[slot].ft_addr = ft_ws2812b ;
 
   if (G_runtime->utask[slot].ft_addr != NULL)
     return(1) ;

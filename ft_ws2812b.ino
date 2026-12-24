@@ -94,9 +94,52 @@
      delay_ms 500
      000000,000000,0000ff
      delay_ms 500
-
-
 */
 
+#define WS_IDLE_WAIT_MSEC 250   // main loop idle time
+
+/* ------------------------------------------------------------------------- */
+
+/*
+   This function is called from "f_user_thread_lifecycle()". Our job is to
+   manage an RMT instance for a given GPIO pin. This function does not normally
+   return. Our job is to prepare RMT resources, then enter our main loop,
+   keeping an eye on "self->state". Once we're commanded to terminate, we
+   release our RMT resources, recall that once UTHREAD_WRAPUP is set, we have
+   DEF_MAX_THREAD_WRAPUP_MSEC to clean up.
+*/
+
+void ft_ws2812b(S_UserThread *self)
+{
+  if (self->num_args != 2)
+  {
+    strncpy(self->status, "Incorrect arguments", BUF_LEN_UTHREAD_STATUS) ;
+    self->state = UTHREAD_STOPPED ;
+    return ;
+  }
+
+  int led_pin = atoi(self->in_args[0]) ;
+  int num_leds = atoi(self->in_args[1]) ;
+
+  // allocate RMT resources
 
 
+
+  // main loop ... until we're told to wrap up
+
+  snprintf(self->status, BUF_LEN_UTHREAD_STATUS, "%d LEDs on GPIO:%d",
+           num_leds, led_pin) ;
+  self->state = UTHREAD_RUNNING ;
+  while (self->state == UTHREAD_RUNNING)
+  {
+
+
+    delay(WS_IDLE_WAIT_MSEC) ;
+  }
+
+  // release RMT resources
+
+
+
+
+}
