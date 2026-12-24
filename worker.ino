@@ -347,7 +347,8 @@ void f_action(int idx)
       "task ...         manage task threads\r\n"
       "uptime           show device uptime\r\n"
       "version          show software version and build time\r\n"
-      "wifi ...         wifi management\r\n",
+      "wifi ...         wifi management\r\n"
+      "ws2812b ...      manage a WS2812B LED strip\r\n",
       BUF_LEN_WORKER_RESULT) ;
     G_runtime->worker[idx].result_code = 200 ;
   }
@@ -423,6 +424,9 @@ void f_action(int idx)
   else
   if (strcmp(keyword, "wifi") == 0)                             // wifi
     f_wifi_cmd(idx) ;
+  else
+  if (strcmp(keyword, "ws2812b") == 0)                          // ws2812b
+    f_ws2812b_cmd(idx) ;
   else  // if we got here, that means the user gave us an invalid command.
   {
     snprintf(G_runtime->worker[idx].result_msg, BUF_LEN_WORKER_RESULT,

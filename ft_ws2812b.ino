@@ -7,13 +7,18 @@
 
    In order to control a WS2812B addressable LED strip, we use the ESP32's
    built-in RMT API which uses hardware to clock out the timing pulses for
-   pixel data. In general, an ESP32 (classic) has,
-     - 512 RMT hardware symbols
-     - thus, 10x LEDs = 240 symbols
-     - thus, 21x LEDs = 504 symbols
+   pixel data. In general,
+     - ESP32 (classic),
+       - 512 RMT hardware symbols (eg, 10x LEDs = 240 symbols)
+       - 8x channels sharing the above symbols
+     - ESP32-S3,
+       - 384 RMT hardware symbols
+       - 8x channels (4x dedicated TX, 4x dedicated RX)
    
-   (Side note) It is possible to control more LEDs by having the RMT driver to
-   use interrupts to refill the hardware memory as transmission progresses.
+   The "rmt_transmit()" is called once for each row of LEDs. If the number
+   of bits is more than the number of hardware symbols allocated, the RMT
+   driver streams the payload, thus we must call "rmt_tx_wait_all_done()"
+   before updating the payload with new data.
 
    Recall that a WS2812B LED strip expects 24-bits per LED. All bits for all
    LEDs are transmitted as a continuous stream of bits. After the bits for the
@@ -96,8 +101,9 @@
      delay_ms 500
 */
 
-#define WS_IDLE_WAIT_MSEC 250           // main loop idle time
-#define WS_RESOLUTION_HZ  10000000      // ie, 10MHz, 10 cycles = 1 usec
+#define WS_IDLE_WAIT_MSEC       250             // main loop idle time
+#define WS_MEM_SYMBOLS          4 * 24          // 4x 24-bit pixels
+#define WS_RESOLUTION_HZ        10000000        // 10MHz, 10 cycles = 1 usec
 
 /*
    This structure holds everything a ft_ws2812b() thread instance needs. It
@@ -116,6 +122,42 @@ struct td_led_strip {
   rmt_transmit_config_t transmit_cfg ;  // used by rmt_transmit()
 } ;
 typedef struct td_led_strip S_td_led_strip ;
+
+/* ------------------------------------------------------------------------- */
+
+/*
+   This function is called from "f_action()" by the worker thread "idx". Our
+   job is to parse and process the "ws2812b" command, including printing the
+   help message.
+*/
+
+void f_ws2812b_cmd(int idx)
+{
+  char *tokens[4], *pattern_source=NULL ;
+  int gpio, loops ;
+  int count = f_parse(G_runtime->worker[idx].cmd, tokens, 4) ;
+
+  if (count < 3)
+  {
+    strncpy(G_runtime->worker[idx].result_msg,
+            "ws2812b <gpio_pin> <loops> [pattern_source]\r\n"
+            "  gpio_pin       - pin to the WS2812B's Din\r\n"
+            "  loops          - pattern loops, -1=infinite 0=stop\r\n"
+            "  pattern_source - file containing pattern pixel data\r\n",
+            BUF_LEN_WORKER_RESULT) ;
+    G_runtime->worker[idx].result_code = 400 ;
+    return ;
+  }
+
+  gpio = atoi(tokens[1]) ;
+  loops = atoi(tokens[2]) ;
+  if (count == 4)
+    pattern_source = tokens[3] ;
+
+
+
+
+}
 
 /* ------------------------------------------------------------------------- */
 
@@ -180,7 +222,7 @@ void ft_ws2812b(S_UserThread *self)
   td->tx_cfg.clk_src = RMT_CLK_SRC_DEFAULT ;
   td->tx_cfg.gpio_num = (gpio_num_t) td->led_pin ;
   td->tx_cfg.resolution_hz = WS_RESOLUTION_HZ ;
-  td->tx_cfg.mem_block_symbols = td->num_leds * 24 ;
+  td->tx_cfg.mem_block_symbols = WS_MEM_SYMBOLS ;
   td->tx_cfg.trans_queue_depth = 1 ;
   td->tx_cfg.flags.invert_out = false ;
   td->err = rmt_new_tx_channel(&td->tx_cfg, &td->tx_chan) ;
