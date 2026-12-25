@@ -99,11 +99,18 @@
      delay_ms 500
      000000,000000,0000ff
      delay_ms 500
+
+   Since the ft_ws2812b() thread must exit within DEF_MAX_THREAD_WRAPUP_MSEC,
+   the maximum "delay_ms" allowed is set by WS_MAX_DELAY_MS. The user can
+   still implement longer delays by specifying multiple "delay_ms" lines.
 */
 
-#define WS_IDLE_WAIT_MSEC       250             // main loop idle time
+#define WS_IDLE_WAIT_MSEC       250             // main loop default idle time
 #define WS_MEM_SYMBOLS          4 * 24          // 4x 24-bit pixels
-#define WS_PIXEL_PAYLOAD        3 * 256         // LED pixel payload buffer
+#define WS_MAX_LEDS             130             // max LEDs per strip
+#define WS_PATTERN_LINE         7 * WS_MAX_LEDS // single line in pattern file
+#define WS_PIXEL_PAYLOAD        3 * WS_MAX_LEDS // parsed pixel payload buffer
+#define WS_MAX_DELAY_MS         1000            // delay in f_ws2812b_cycle()
 #define WS_RESOLUTION_HZ        10000000        // 10MHz, 10 cycles = 1 usec
 
 /*
@@ -114,6 +121,8 @@
 struct td_led_strip {
   int led_pin ;                         // GPIO pin connected to LED strip
   int num_leds ;                        // total LEDs on the strip
+  int cur_offset ;                      // current pattern file offset
+  int cur_loop ;                        // number of completed pattern runs
 
   // the following are set by "f_ws2812b()"
 
@@ -130,9 +139,10 @@ struct td_led_strip {
   rmt_encoder_handle_t en_bytes ;       // output from rmt_new_bytes_encoder()
   rmt_transmit_config_t transmit_cfg ;  // used by rmt_transmit()
 
-  // This holds the whole RGB buffer and determines max LEDs on a strip
+  // the following (large) buffers support a single line of LED pixesl
 
-  unsigned char payload[WS_PIXEL_PAYLOAD] ;
+  char txt_line[WS_PATTERN_LINE] ;              // a line in pattern file
+  unsigned char payload[WS_PIXEL_PAYLOAD] ;     // parsed pixel data
 } ;
 typedef struct td_led_strip S_td_led_strip ;
 
@@ -172,6 +182,7 @@ void f_ws2812b_cmd(int idx)
 
   for (slot=0 ; slot < DEF_MAX_USER_THREADS ; slot++)
     if ((G_runtime->utask[slot].state == UTHREAD_RUNNING) &&
+        (G_runtime->utask[slot].ft_addr == ft_ws2812b) &&
         (strcmp(G_runtime->utask[slot].name, thread_name) == 0))
     {
       found = 1 ;
@@ -197,6 +208,26 @@ void f_ws2812b_cmd(int idx)
 /* ------------------------------------------------------------------------- */
 
 /*
+   This function is called from f_ws2812b_cycle(). Our job is to read one
+   line from "td->pattern", starting at "td->cur_offset". The line is placed
+   into "td->txt_line". Return the number of bytes read. If the file does
+   not exist, we return -1 or 0 if there's no more to read.
+*/
+
+int f_ws2812b_readline(struct td_led_strip *td)
+{
+  File f = SPIFFS.open(td->pattern, "r") ;
+  if ((!f) || (f.size() < 1))
+    return(-1) ;                                // file is probably absent
+
+  f.close() ;
+
+
+
+  return(0) ;
+}
+
+/*
    This function is called from ft_ws2812b(). If we have no work to do, we
    return immediately. If we have work to do, this function will transmit data
    for 1x row of LEDs, update state and then return. The following illustrates
@@ -215,7 +246,28 @@ void f_ws2812b_cmd(int idx)
 
 void f_ws2812b_cycle(struct td_led_strip *td)
 {
+  // start by checking "new_config", because it means life will be different.
 
+  if (td->new_config)
+  {
+    td->cur_offset = 0 ;
+    td->cur_loop = 0 ;
+    td->new_config = 0 ;
+  }
+
+  // if "td->loops" is "0" then we have no work to do.
+
+  if (td->loops == 0)
+    return ;
+
+  // if "td->loops" is positive, check if we are actually done.
+
+  if ((td->loops > 0) && (td->cur_loop == td->loops))
+    return ;
+
+  // if we're here, then we have work to do, try read one line from "pattern".
+
+  int amt = f_ws2812b_readline(td) ;
 
 
 }
@@ -251,6 +303,7 @@ void ft_ws2812b(S_UserThread *self)
   S_td_led_strip *td = (S_td_led_strip*) self->malloc_buf ;
   td->led_pin = atoi(self->in_args[0]) ;
   td->num_leds = atoi(self->in_args[1]) ;
+  strcpy(td->pattern, "<none>") ;
 
   // allocate RMT resources
 
@@ -304,11 +357,13 @@ void ft_ws2812b(S_UserThread *self)
 
   // main loop ... until we're told to wrap up
 
-  snprintf(self->status, BUF_LEN_UTHREAD_STATUS, "%d LEDs on GPIO:%d",
-           td->num_leds, td->led_pin) ;
   self->state = UTHREAD_RUNNING ;
   while (self->state == UTHREAD_RUNNING)
   {
+    snprintf(self->status, BUF_LEN_UTHREAD_STATUS,
+             "%d LEDs on GPIO:%d loop:%d/%d pattern:%s",
+             td->num_leds, td->led_pin, td->cur_loop, td->loops, td->pattern) ;
+
     f_ws2812b_cycle(td) ;
     delay(WS_IDLE_WAIT_MSEC) ;
   }
