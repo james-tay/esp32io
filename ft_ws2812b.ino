@@ -220,10 +220,27 @@ int f_ws2812b_readline(struct td_led_strip *td)
   if ((!f) || (f.size() < 1))
     return(-1) ;                                // file is probably absent
 
+  if (td->cur_offset >= f.size())               // already at/past EOF
+  {
+    f.close() ;
+    return(0) ;
+  }
+
+  if (td->cur_offset > 0)
+    f.seek(td->cur_offset) ;    // note, position is indexed from zero
+
+  // note that readBytesUntil() returns number of bytes placed in the buffer,
+  // excluding the terminator character. We don't know if we reached EOF.
+
+  int amt = f.readBytesUntil('\n', td->txt_line, WS_PATTERN_LINE - 1) ;
+  if (amt > 0)
+    td->txt_line[amt] = 0 ;     // readBytesUntil() does not NULL terminate
   f.close() ;
 
-
-
+  if (amt > 0)
+    if (td->txt_line[amt-1] == '\r')
+      td->txt_line[amt-1] = 0 ;
+    return (amt + 1) ;          // bytes read including terminator character
   return(0) ;
 }
 
@@ -255,9 +272,10 @@ void f_ws2812b_cycle(struct td_led_strip *td)
     td->new_config = 0 ;
   }
 
-  // if "td->loops" is "0" then we have no work to do.
+  // if "td->loops" is "0", or we've completed the requested number of loops,
+  // then we have no work to do.
 
-  if (td->loops == 0)
+  if ((td->loops == 0) || (td->cur_loop == td->loops))
     return ;
 
   // if "td->loops" is positive, check if we are actually done.
@@ -268,6 +286,18 @@ void f_ws2812b_cycle(struct td_led_strip *td)
   // if we're here, then we have work to do, try read one line from "pattern".
 
   int amt = f_ws2812b_readline(td) ;
+  if (amt == 0)                         // reached EOF, ie completed a loop.
+  {
+    td->cur_loop++ ;
+    return ;
+  }
+  else                                  // move forward file position
+    td->cur_offset = td->cur_offset + amt ;
+
+
+
+
+
 
 
 }
@@ -361,8 +391,9 @@ void ft_ws2812b(S_UserThread *self)
   while (self->state == UTHREAD_RUNNING)
   {
     snprintf(self->status, BUF_LEN_UTHREAD_STATUS,
-             "%d LEDs on GPIO:%d loop:%d/%d pattern:%s",
-             td->num_leds, td->led_pin, td->cur_loop, td->loops, td->pattern) ;
+             "%d LEDs on GPIO:%d loop:%d/%d pattern:%s[%d]",
+             td->num_leds, td->led_pin, td->cur_loop, td->loops,
+             td->pattern, td->cur_offset) ;
 
     f_ws2812b_cycle(td) ;
     delay(WS_IDLE_WAIT_MSEC) ;
