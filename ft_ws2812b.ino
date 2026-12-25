@@ -245,6 +245,35 @@ int f_ws2812b_readline(struct td_led_strip *td)
 }
 
 /*
+   This function is called from f_ws2812b_cycle(). Our job is to parse the
+   RGB text in "td->txt_line", placing the result in "td->payload". In the
+   process, the contents of "td->txt_line" are modified (by strtok_r). Recall
+   that the WS2812B pixel format is "ggrrbb" while our input is "rrggbb". The
+   total number of pixels parsed is returned.
+*/
+
+int f_ws2812b_parse(struct td_led_strip *td)
+{
+  int pixels=0 ;
+  char *p=NULL, *token ;
+
+  token = strtok_r(td->txt_line, ",", &p) ;
+  while ((token) && (pixels < td->num_leds))
+  {
+    int offset = 3 * pixels ;
+    unsigned long rgb = strtoul(token, NULL, 16) ;      // parse "rrggbb" hex
+    td->payload[offset] = (rgb >> 8) & 0xFF ;           // green
+    td->payload[offset+1] = (rgb >>16) & 0xFF ;         // red
+    td->payload[offset+2] = rgb & 0xFF ;                // blue
+
+    pixels++ ;
+    token = strtok_r(NULL, ",", &p) ;                   // move to next pixel
+  }
+
+  return(pixels) ;
+}
+
+/*
    This function is called from ft_ws2812b(). If we have no work to do, we
    return immediately. If we have work to do, this function will transmit data
    for 1x row of LEDs, update state and then return. The following illustrates
@@ -285,17 +314,36 @@ void f_ws2812b_cycle(struct td_led_strip *td)
 
   // if we're here, then we have work to do, try read one line from "pattern".
 
+  td->txt_line[0] = 0 ;
   int amt = f_ws2812b_readline(td) ;
-  if (amt == 0)                         // reached EOF, ie completed a loop.
+  if (amt < 0)                                  // pattern file absent
   {
-    td->cur_loop++ ;
+    td->loops = 0 ;
+    td->cur_loop = 0 ;
+    strcpy(td->pattern, "<absent>") ;
     return ;
   }
-  else                                  // move forward file position
+  if ((amt == 0) || (strlen(td->txt_line) < 1)) // reached EOF, loop complete.
+  {
+    td->cur_loop++ ;
+    td->cur_offset = 0 ;
+    return ;
+  }
+  else                                          // move forward file position
     td->cur_offset = td->cur_offset + amt ;
 
+  // see what to do with "td->txt_line", is pixel data or a command ?
 
-
+  if (strncmp(td->txt_line, "delay_ms", 8) != 0)
+  {
+    int parsed = f_ws2812b_parse(td) ;
+    if (parsed == td->num_leds)
+    {
+      rmt_transmit(td->tx_chan, td->en_bytes, td->payload, parsed * 3,
+                   &td->transmit_cfg) ;
+      rmt_tx_wait_all_done(td->tx_chan, -1) ;
+    }
+  }
 
 
 
