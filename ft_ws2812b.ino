@@ -263,7 +263,7 @@ int f_ws2812b_parse(struct td_led_strip *td)
     int offset = 3 * pixels ;
     unsigned long rgb = strtoul(token, NULL, 16) ;      // parse "rrggbb" hex
     td->payload[offset] = (rgb >> 8) & 0xFF ;           // green
-    td->payload[offset+1] = (rgb >>16) & 0xFF ;         // red
+    td->payload[offset+1] = (rgb >> 16) & 0xFF ;        // red
     td->payload[offset+2] = rgb & 0xFF ;                // blue
 
     pixels++ ;
@@ -288,9 +288,13 @@ int f_ws2812b_parse(struct td_led_strip *td)
        data.
      - Parse the line of pixel data (text) into RGB values, save it into
        the WS2812B's GRB format, and call "rmt_transmit()"
+
+   If work was done, this function returns 1, which indicates we may still
+   have more work to do, and should be called again soon. Returning 0 means
+   we have no work to do and can idle for a bit.
 */
 
-void f_ws2812b_cycle(struct td_led_strip *td)
+int f_ws2812b_cycle(struct td_led_strip *td)
 {
   // start by checking "new_config", because it means life will be different.
 
@@ -305,12 +309,12 @@ void f_ws2812b_cycle(struct td_led_strip *td)
   // then we have no work to do.
 
   if ((td->loops == 0) || (td->cur_loop == td->loops))
-    return ;
+    return(0) ;
 
   // if "td->loops" is positive, check if we are actually done.
 
   if ((td->loops > 0) && (td->cur_loop == td->loops))
-    return ;
+    return(0) ;
 
   // if we're here, then we have work to do, try read one line from "pattern".
 
@@ -321,20 +325,30 @@ void f_ws2812b_cycle(struct td_led_strip *td)
     td->loops = 0 ;
     td->cur_loop = 0 ;
     strcpy(td->pattern, "<absent>") ;
-    return ;
+    return(0) ;
   }
   if ((amt == 0) || (strlen(td->txt_line) < 1)) // reached EOF, loop complete.
   {
     td->cur_loop++ ;
     td->cur_offset = 0 ;
-    return ;
+    return(0) ;
   }
   else                                          // move forward file position
     td->cur_offset = td->cur_offset + amt ;
 
   // see what to do with "td->txt_line", is pixel data or a command ?
 
-  if (strncmp(td->txt_line, "delay_ms", 8) != 0)
+  if (strncmp(td->txt_line, "delay_ms", 8) == 0)
+  {
+    int nap_ms = strtol(td->txt_line + 8, NULL, 10) ;
+    if (nap_ms > 0)
+    {
+      if (nap_ms > WS_MAX_DELAY_MS)
+        nap_ms = WS_MAX_DELAY_MS ;
+      delay(nap_ms) ;
+    }
+  }
+  else
   {
     int parsed = f_ws2812b_parse(td) ;
     if (parsed == td->num_leds)
@@ -342,12 +356,10 @@ void f_ws2812b_cycle(struct td_led_strip *td)
       rmt_transmit(td->tx_chan, td->en_bytes, td->payload, parsed * 3,
                    &td->transmit_cfg) ;
       rmt_tx_wait_all_done(td->tx_chan, -1) ;
+      delay(1) ;                        // mandatory pause to reset the WS2812B
     }
   }
-
-
-
-
+  return(1) ;
 }
 
 /*
@@ -410,6 +422,7 @@ void ft_ws2812b(S_UserThread *self)
   td->en_cfg.bit1.duration0 = 9 ;       // ie, 0.9 usec
   td->en_cfg.bit1.level1 = 0 ;
   td->en_cfg.bit1.duration1 = 3 ;       // ie, 0.3 usec
+  td->en_cfg.flags.msb_first = 1 ;
   td->err = rmt_new_bytes_encoder(&td->en_cfg, &td->en_bytes) ;
   if (td->err != ESP_OK)
   {
@@ -438,13 +451,17 @@ void ft_ws2812b(S_UserThread *self)
   self->state = UTHREAD_RUNNING ;
   while (self->state == UTHREAD_RUNNING)
   {
-    snprintf(self->status, BUF_LEN_UTHREAD_STATUS,
-             "%d LEDs on GPIO:%d loop:%d/%d pattern:%s[%d]",
-             td->num_leds, td->led_pin, td->cur_loop, td->loops,
-             td->pattern, td->cur_offset) ;
+    int activity = f_ws2812b_cycle(td) ;
+    if (activity == 0)
+    {
+      snprintf(self->status, BUF_LEN_UTHREAD_STATUS,
+               "%d LEDs on GPIO:%d loop:%d/%d pattern:%s",
+               td->num_leds, td->led_pin, td->cur_loop, td->loops,
+               td->pattern) ;
 
-    f_ws2812b_cycle(td) ;
-    delay(WS_IDLE_WAIT_MSEC) ;
+      if (td->loops != -1)              // no pause if set for infinite loops
+        delay(WS_IDLE_WAIT_MSEC) ;
+    }
   }
 
   // release RMT resources
